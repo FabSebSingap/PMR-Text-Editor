@@ -7,6 +7,7 @@ import tempfile
 import threading
 import urllib.error
 import urllib.request
+import wave
 import webbrowser
 import uuid
 from email.parser import BytesParser
@@ -24,9 +25,11 @@ WHISPER_MODEL = os.environ.get("TEXTEDITOR_WHISPER_MODEL", "base")
 VOICE_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Plume" / "voices"
 _whisper_engine = None
 _whisper_lock = threading.Lock()
-_tts_engine = None
+_pocket_tts_engine = None
+_qwen_tts_engine = None
 _tts_lock = threading.Lock()
-_tts_voice_prompts = {}
+_pocket_tts_voice_states = {}
+_qwen_tts_voice_prompts = {}
 
 
 class WordContentParser(HTMLParser):
@@ -242,8 +245,8 @@ class EditorHandler(BaseHTTPRequestHandler):
             if not name or len(name) > 50:
                 json_response(self, 400, {"error": "Le nom de la voix doit contenir de 1 à 50 caractères."})
                 return
-            if not transcript or len(transcript) > 500:
-                json_response(self, 400, {"error": "Saisissez le texte prononcé dans l’échantillon (500 caractères maximum)."})
+            if len(transcript) > 500:
+                json_response(self, 400, {"error": "Le texte de l’échantillon ne peut pas dépasser 500 caractères."})
                 return
             if not audio_data or len(audio_data) <= 44 or not audio_data.startswith(b"RIFF") or audio_data[8:12] != b"WAVE":
                 json_response(self, 400, {"error": "L’échantillon doit être un fichier WAV valide."})
@@ -280,7 +283,8 @@ class EditorHandler(BaseHTTPRequestHandler):
             if audio_path.exists():
                 audio_path.unlink()
             with _tts_lock:
-                _tts_voice_prompts.pop(voice_id, None)
+                _pocket_tts_voice_states.pop(voice_id, None)
+                _qwen_tts_voice_prompts.pop(voice_id, None)
             json_response(self, 200, {"deleted": True})
         except OSError as error:
             json_response(self, 500, {"error": "Impossible de supprimer cette voix : " + str(error)})
@@ -296,8 +300,12 @@ class EditorHandler(BaseHTTPRequestHandler):
                 return
             text = request.get("text", "")
             voice_id = request.get("voice_id", "")
-            if not isinstance(text, str) or not isinstance(voice_id, str):
-                json_response(self, 400, {"error": "Texte ou voix invalide."})
+            tts_model = request.get("tts_model", "pocket")
+            if not isinstance(text, str) or not isinstance(voice_id, str) or not isinstance(tts_model, str):
+                json_response(self, 400, {"error": "Texte, voix ou modèle vocal invalide."})
+                return
+            if tts_model not in {"pocket", "qwen"}:
+                json_response(self, 400, {"error": "Modèle vocal inconnu."})
                 return
             text = text.strip()
             profile_path = voice_profile_path(voice_id)
@@ -311,7 +319,7 @@ class EditorHandler(BaseHTTPRequestHandler):
                 json_response(self, 404, {"error": "Sélectionnez une voix enregistrée dans Plume."})
                 return
             profile = json.loads(profile_path.read_text(encoding="utf-8"))
-            if not isinstance(profile, dict) or not isinstance(profile.get("transcript"), str):
+            if not isinstance(profile, dict):
                 json_response(self, 500, {"error": "Le profil vocal est invalide."})
                 return
             audio_path = VOICE_DIR / (voice_id + ".wav")
@@ -319,38 +327,87 @@ class EditorHandler(BaseHTTPRequestHandler):
                 json_response(self, 404, {"error": "L’échantillon de cette voix est introuvable."})
                 return
             with _tts_lock:
-                global _tts_engine
-                try:
-                    import soundfile as sf
-                    import torch
-                    from qwen_tts import Qwen3TTSModel
-                except ImportError as error:
-                    json_response(self, 503, {"error": "Qwen3-TTS n’est pas installé. Lancez install.bat puis redémarrez Plume. Détail : " + str(error)})
-                    return
-                if _tts_engine is None:
-                    _tts_engine = Qwen3TTSModel.from_pretrained(
-                        "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
-                        device_map="cpu",
-                        dtype=torch.float32,
+                global _pocket_tts_engine, _qwen_tts_engine
+                if tts_model == "pocket":
+                    try:
+                        from pocket_tts import TTSModel
+                    except ImportError as error:
+                        json_response(self, 503, {"error": "Pocket TTS n’est pas installé. Lancez InstallerPlume.bat puis redémarrez Plume. Détail : " + str(error)})
+                        return
+                    if _pocket_tts_engine is None:
+                        try:
+                            engine = TTSModel.load_model(language="french", quantize=True)
+                        except Exception as error:
+                            json_response(self, 503, {
+                                "error": "Impossible de charger Pocket TTS. Au premier lancement, une connexion Internet est nécessaire pour télécharger le modèle. Pour cloner une voix, acceptez aussi les conditions du modèle kyutai/pocket-tts sur Hugging Face et connectez votre compte avec « hf auth login ». Détail : " + str(error)
+                            })
+                            return
+                        if not engine.has_voice_cloning:
+                            json_response(self, 503, {
+                                "error": "Pocket TTS a chargé le modèle sans clonage vocal. Acceptez les conditions du modèle kyutai/pocket-tts sur Hugging Face, puis connectez votre compte avec « hf auth login »."
+                            })
+                            return
+                        _pocket_tts_engine = engine
+                    if voice_id not in _pocket_tts_voice_states:
+                        _pocket_tts_voice_states[voice_id] = _pocket_tts_engine.get_state_for_audio_prompt(str(audio_path))
+                    audio_tensor = _pocket_tts_engine.generate_audio(_pocket_tts_voice_states[voice_id], text)
+                    if audio_tensor.numel() == 0:
+                        raise ValueError("Le moteur vocal n’a produit aucun audio.")
+                    samples = audio_tensor.detach().cpu().clamp(-1, 1).mul(32767).short().numpy()
+                    output = io.BytesIO()
+                    with wave.open(output, "wb") as wav_file:
+                        wav_file.setnchannels(1)
+                        wav_file.setsampwidth(2)
+                        wav_file.setframerate(_pocket_tts_engine.sample_rate)
+                        wav_file.writeframes(samples.tobytes())
+                    audio = output.getvalue()
+                else:
+                    transcript = profile.get("transcript")
+                    if not isinstance(transcript, str) or not transcript.strip():
+                        json_response(self, 400, {
+                            "error": "Cette voix n’a pas de transcription, requise par Qwen3-TTS. Réenregistrez-la en lisant le texte de l’échantillon exactement."
+                        })
+                        return
+                    try:
+                        import soundfile as sf
+                        import torch
+                        from qwen_tts import Qwen3TTSModel
+                    except ImportError as error:
+                        json_response(self, 503, {"error": "Qwen3-TTS n’est pas installé. Lancez InstallerPlume.bat puis redémarrez Plume. Détail : " + str(error)})
+                        return
+                    if _qwen_tts_engine is None:
+                        try:
+                            device = "cuda:0" if torch.cuda.is_available() else "cpu"
+                            dtype = (
+                                torch.bfloat16 if device != "cpu" and torch.cuda.is_bf16_supported()
+                                else torch.float16 if device != "cpu"
+                                else torch.float32
+                            )
+                            _qwen_tts_engine = Qwen3TTSModel.from_pretrained(
+                                "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+                                device_map=device,
+                                dtype=dtype,
+                            )
+                        except Exception as error:
+                            json_response(self, 503, {
+                                "error": "Impossible de charger Qwen3-TTS. Une connexion Internet est nécessaire au premier téléchargement du modèle. Détail : " + str(error)
+                            })
+                            return
+                    if voice_id not in _qwen_tts_voice_prompts:
+                        _qwen_tts_voice_prompts[voice_id] = _qwen_tts_engine.create_voice_clone_prompt(
+                            ref_audio=str(audio_path),
+                            ref_text=transcript,
+                        )
+                    wavs, sample_rate = _qwen_tts_engine.generate_voice_clone(
+                        text=text,
+                        language="French",
+                        voice_clone_prompt=_qwen_tts_voice_prompts[voice_id],
                     )
-                if not audio_path.exists():
-                    json_response(self, 404, {"error": "L’échantillon de cette voix est introuvable."})
-                    return
-                if voice_id not in _tts_voice_prompts:
-                    _tts_voice_prompts[voice_id] = _tts_engine.create_voice_clone_prompt(
-                        ref_audio=str(audio_path),
-                        ref_text=profile["transcript"],
-                    )
-                wavs, sample_rate = _tts_engine.generate_voice_clone(
-                    text=text,
-                    language="French",
-                    voice_clone_prompt=_tts_voice_prompts[voice_id],
-                )
-                if not wavs:
-                    raise ValueError("Le moteur vocal n’a produit aucun audio.")
-                output = io.BytesIO()
-                sf.write(output, wavs[0], sample_rate, format="WAV")
-                audio = output.getvalue()
+                    if not wavs:
+                        raise ValueError("Le moteur vocal n’a produit aucun audio.")
+                    output = io.BytesIO()
+                    sf.write(output, wavs[0], sample_rate, format="WAV")
+                    audio = output.getvalue()
             self.send_response(200)
             self.send_header("Content-Type", "audio/wav")
             self.send_header("Content-Length", str(len(audio)))
@@ -399,16 +456,19 @@ class EditorHandler(BaseHTTPRequestHandler):
         try:
             import importlib.util
             whisper_ready = importlib.util.find_spec("faster_whisper") is not None
-            tts_ready = importlib.util.find_spec("qwen_tts") is not None
+            pocket_tts_ready = importlib.util.find_spec("pocket_tts") is not None
+            qwen_tts_ready = importlib.util.find_spec("qwen_tts") is not None
         except (ImportError, ValueError):
             whisper_ready = False
-            tts_ready = False
+            pocket_tts_ready = False
+            qwen_tts_ready = False
         json_response(self, 200, {
             "ollama_online": ollama_online,
             "model_ready": model_ready,
             "model": OLLAMA_MODEL,
             "whisper_ready": whisper_ready,
-            "tts_ready": tts_ready,
+            "pocket_tts_ready": pocket_tts_ready,
+            "qwen_tts_ready": qwen_tts_ready,
             "whisper_model": WHISPER_MODEL,
         })
 

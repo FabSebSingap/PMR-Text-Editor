@@ -97,18 +97,23 @@
         <div class="assistant-content">
           <div class="assistant-intro"><span class="eyebrow">ASSISTANT DE RÉDACTION</span><p>Affinez votre texte, gardez votre voix.</p></div>
           <section class="voice-reader" aria-label="Lecture vocale">
+            <label class="field-label" for="ttsModelSelect">Modèle vocal</label>
+            <select id="ttsModelSelect" class="field-select" aria-label="Modèle de synthèse vocale">
+              <option value="pocket">Pocket TTS · conseillé pour le CPU</option>
+              <option value="qwen">Qwen3-TTS · plus lent sur le CPU</option>
+            </select>
             <label class="field-label" for="voiceSelect">Lire avec la voix de</label>
             <select id="voiceSelect" class="field-select" aria-label="Voix de lecture">
-              <option value="">Chargement des voix…</option>
+              <option value="">Chargement des voix locales…</option>
             </select>
             <div class="voice-reader-actions">
               <button id="readAloudButton" class="improve-button" type="button" disabled>Lire le document</button>
               <button id="stopReadingButton" class="selection-button" type="button" disabled>Arrêter la lecture</button>
             </div>
-            <p id="voicePlaybackStatus" class="voice-playback-status" role="status">Choisissez une voix enregistrée pour commencer.</p>
+            <p id="voicePlaybackStatus" class="voice-playback-status" role="status">Choisissez une voix enregistrée ou une voix locale rapide.</p>
             <button id="manageVoicesButton" class="voice-manage-button" type="button">Enregistrer une voix…</button>
             <button id="deleteVoiceButton" class="voice-delete-button" type="button" disabled>Supprimer cette voix</button>
-            <p class="voice-privacy-note">Voix et documents traités localement. Enregistrez uniquement une personne qui a donné son accord explicite.</p>
+            <p class="voice-privacy-note">Pocket TTS et Qwen3-TTS génèrent la lecture sur cet ordinateur. Le modèle choisi doit être téléchargé au premier usage; Pocket TTS demande aussi un accès Hugging Face. Le texte et les échantillons restent locaux. Enregistrez uniquement une personne qui a donné son accord explicite.</p>
           </section>
           <label class="field-label" for="goalSelect">Je veux</label>
           <select id="goalSelect" class="field-select">
@@ -143,14 +148,14 @@
   </dialog>
   <dialog id="voiceDialog" class="voice-dialog" aria-labelledby="voiceDialogTitle">
     <h2 id="voiceDialogTitle">Enregistrer une voix</h2>
-    <p>Qwen3-TTS utilise cet échantillon et sa transcription exacte pour cloner le timbre. Lisez le texte proposé mot pour mot, d’une voix naturelle, pendant 5 à 15 secondes. Enregistrez dans une pièce calme, puis écoutez l’aperçu avant d’ajouter la voix.</p>
+    <p>Pocket TTS utilise directement l’échantillon audio. Qwen3-TTS utilise aussi sa transcription exacte : si vous voulez pouvoir choisir Qwen, lisez ce texte mot pour mot. Enregistrez 5 à 15 secondes dans une pièce calme, puis écoutez l’aperçu avant d’ajouter la voix.</p>
     <label class="field-label" for="voiceName">Nom de cette voix</label>
     <input id="voiceName" class="voice-text-input" type="text" maxlength="50" autocomplete="off" placeholder="Ex. : Ma voix">
     <div class="voice-transcript-heading">
-      <label class="field-label" for="voiceTranscript">Texte à lire dans l’échantillon</label>
+      <label class="field-label" for="voiceSampleText">Texte à lire (transcription requise par Qwen3-TTS)</label>
       <button id="useSuggestedVoiceText" class="voice-suggestion-button" type="button">Texte proposé</button>
     </div>
-    <textarea id="voiceTranscript" class="voice-transcript-input" maxlength="500" rows="4">Bonjour et bienvenue. Je vais vous lire ce texte d’une voix claire et naturelle. Prenons le temps de bien articuler chaque mot, sans nous presser. Aujourd’hui, le ciel est calme et lumineux.</textarea>
+    <textarea id="voiceSampleText" class="voice-sample-text-input" maxlength="500" rows="4">Bonjour et bienvenue. Je vais vous lire ce texte d’une voix claire et naturelle. Prenons le temps de bien articuler chaque mot, sans nous presser. Aujourd’hui, le ciel est calme et lumineux.</textarea>
     <label class="voice-consent">
       <input id="voiceConsent" type="checkbox">
       <span>Je confirme que cette personne a explicitement accepté l’enregistrement et la reproduction de sa voix.</span>

@@ -28,31 +28,34 @@
 
 ## Démarrer Plume
 
-1. Qwen3-TTS dépend d’Accelerate 1.12, qui ne prend pas en charge Python 3.9. Si `py -3.11 --version` indique que Python 3.11 est absent, exécutez cette commande dans PowerShell pour l’installer avec WinGet :
+1. Plume utilise Python 3.11. Si `py -3.11 --version` indique que cette version est absente, exécutez cette commande dans PowerShell pour l’installer avec WinGet :
 
    ```powershell
    winget install --id Python.Python.3.11 -e
    ```
 
    Cette étape requiert WinGet et une connexion Internet.
-2. Double-cliquez sur `InstallerPlume.bat`. Il met pip à jour, installe Faster-Whisper, python-docx et Qwen3-TTS, puis vérifie que le moteur vocal peut être chargé. L’installation peut prendre plusieurs minutes. Si elle échoue, consultez les erreurs affichées avant de lancer Plume.
+2. Double-cliquez sur `InstallerPlume.bat`. Il met pip à jour, installe Faster-Whisper, python-docx, Pocket TTS et Qwen3-TTS, puis vérifie que les deux moteurs vocaux peuvent être chargés. L’installation peut prendre plusieurs minutes. Si elle échoue, consultez les erreurs affichées avant de lancer Plume.
 3. Double-cliquez sur `Lancer.bat`. L’éditeur utilise Python 3.11 et s’ouvre sur `http://127.0.0.1:8765`.
 4. Autorisez l’accès au microphone lorsque vous utilisez le bouton **Dicter**.
 
 ## Lecture avec une voix enregistrée
 
-1. Dans Plume, ouvrez **Voix et atelier**, puis **Enregistrer une voix…**. Le texte conseillé est prérempli : lisez-le mot pour mot. Confirmez le consentement, enregistrez 5 à 15 secondes de parole claire dans une pièce calme et écoutez l’aperçu avant d’ajouter la voix; les prises presque silencieuses ou saturées sont refusées.
-2. Sélectionnez la voix, puis cliquez sur **Lire le document**. Les textes longs sont découpés automatiquement en passages lus dans l’ordre. La génération se fait sur le processeur et peut prendre du temps.
+1. Pour Pocket TTS, après l’installation des dépendances avec `InstallerPlume.bat`, créez un compte Hugging Face, acceptez les conditions du modèle [`kyutai/pocket-tts`](https://huggingface.co/kyutai/pocket-tts), puis connectez le compte dans PowerShell avec `hf auth login`. Cette autorisation est requise pour ses poids de clonage vocal. Qwen3-TTS ne requiert pas cette étape.
+2. Dans Plume, ouvrez **Voix et atelier**, puis **Enregistrer une voix…**. Lisez exactement le texte prérempli d’une voix naturelle pendant 5 à 15 secondes si vous souhaitez pouvoir utiliser Qwen3-TTS; Pocket TTS ne nécessite pas la transcription. Confirmez le consentement, enregistrez une parole claire dans une pièce calme et écoutez l’aperçu avant d’ajouter la voix; les prises presque silencieuses ou saturées sont refusées.
+3. Sélectionnez **Pocket TTS** ou **Qwen3-TTS**, choisissez la voix puis cliquez sur **Lire le document**. Le choix est conservé sur cet appareil. Les textes longs sont découpés automatiquement en passages lus dans l’ordre; le premier passage est plus court pour démarrer la lecture plus tôt. Pocket TTS est le plus léger et fonctionne sur le processeur; Qwen3-TTS peut être lent sur CPU. Les anciennes voix Pocket sans transcription doivent être réenregistrées avec le texte exact pour être utilisées par Qwen3-TTS.
 
-Au premier usage, le modèle Qwen3-TTS 0.6B est téléchargé depuis Hugging Face et nécessite plusieurs Go d’espace disque. Une connexion Internet est donc requise pour l’installation des dépendances et ce premier téléchargement; les enregistrements, le texte et la synthèse restent ensuite sur l’ordinateur. Les profils vocaux sont stockés dans `%LOCALAPPDATA%\Plume\voices` et peuvent être supprimés depuis l’interface. N’enregistrez et ne reproduisez que des voix dont la personne a explicitement accepté l’usage.
+Au premier usage de chaque moteur, ses poids sont téléchargés depuis Hugging Face; une connexion Internet est nécessaire pour l’installation et les téléchargements. Ensuite, le texte, les échantillons de voix et la synthèse restent sur l’ordinateur. Les profils vocaux sont stockés dans `%LOCALAPPDATA%\Plume\voices` et peuvent être supprimés depuis l’interface. Les profils enregistrés avec l’ancienne version de Plume restent utilisables avec Pocket TTS. N’enregistrez et ne reproduisez que des voix dont la personne a explicitement accepté l’usage.
 
 Le modèle vocal Whisper `base` est téléchargé automatiquement lors de la première dictée (environ 145 Mo). Il est choisi pour réduire le délai sur CPU; le réglage `TEXTEDITOR_WHISPER_MODEL=small` permet de privilégier la précision au prix d’une transcription plus lente. Le premier chargement peut prendre un moment. Sur le laptop testé, la première génération par le modèle de rédaction prend environ 90 secondes pour son chargement initial, puis environ 10 secondes par courte requête. La transcription apparaît avant la retouche facultative par Qwen, qui se fait en arrière-plan.
 
 ## Fonctionnalités
 
 - Plume ouvre un nouveau document vierge au démarrage; les documents précédents restent accessibles dans la liste.
+- Supprimez définitivement un document depuis la liste après confirmation; si le document ouvert est supprimé, le suivant s’ouvre automatiquement.
 - Le document peut être fermé depuis l’éditeur sans supprimer son brouillon. Le bouton **Quitter** propose de l’enregistrer avant d’arrêter Plume.
-- Lecture vocale locale des documents avec une voix enregistrée et consentante; les longs textes sont découpés en passages, lus dans l’ordre et pré-générés pendant la lecture du passage précédent.
+- Lecture des documents avec le choix de Pocket TTS ou Qwen3-TTS, ou démarrage rapide avec une voix française Windows signalée comme locale.
+- La lecture rapide nécessite une voix française installée dans Windows; elle n’apparaît pas si aucune voix française locale n’est disponible.
 - Texte enrichi : titres, gras, italique, soulignement, listes et alignement.
 - Enregistrement sur disque aux formats natif Plume (`.plumelocal`) et Microsoft Word (`.docx`); les fichiers `.plumelocal` peuvent être rouverts dans Plume.
 - Documents également conservés dans le stockage local du navigateur; ouverture de fichiers `.txt`, `.md` et `.html`, export `.txt` et impression.

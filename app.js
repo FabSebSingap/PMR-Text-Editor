@@ -5,12 +5,18 @@ const toast = document.querySelector('#toast');
 const saveState = document.querySelector('#saveState');
 const dictationStatus = document.querySelector('#dictationStatus');
 const voiceSelect = document.querySelector('#voiceSelect');
+const ttsModelSelect = document.querySelector('#ttsModelSelect');
 const readAloudButton = document.querySelector('#readAloudButton');
 const stopReadingButton = document.querySelector('#stopReadingButton');
 const storageKey = 'plume-local-documents-v1';
-const suggestedVoiceTranscript = 'Bonjour et bienvenue. Je vais vous lire ce texte d’une voix claire et naturelle. Prenons le temps de bien articuler chaque mot, sans nous presser. Aujourd’hui, le ciel est calme et lumineux.';
+const ttsModelStorageKey = 'plume-tts-model-v1';
+const systemVoicePrefix = 'local-system:';
+const suggestedVoiceText = 'Bonjour et bienvenue. Je vais vous lire ce texte d’une voix claire et naturelle. Prenons le temps de bien articuler chaque mot, sans nous presser. Aujourd’hui, le ciel est calme et lumineux.';
+ttsModelSelect.value = localStorage.getItem(ttsModelStorageKey) === 'qwen' ? 'qwen' : 'pocket';
 let documents = [];
 let voiceProfiles = [];
+let systemVoices = [];
+let voiceSelectionInitialized = false;
 let activeId = null;
 let saveTimer = null;
 let toastTimer = null;
@@ -41,6 +47,7 @@ let voiceRecordingStartedAt = 0;
 let speakingAudio = null;
 let speakingUrl = null;
 let speechRequest = null;
+let systemSpeechActive = false;
 
 function makeId() {
   return window.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2);
@@ -175,10 +182,8 @@ function scheduleSave() {
 function renderDocumentList() {
   documentList.replaceChildren();
   [...documents].sort((a, b) => b.updatedAt - a.updatedAt).forEach(item => {
-    const button = document.createElement('button');
-    button.className = 'document-entry' + (item.id === activeId ? ' active' : '');
-    button.type = 'button';
-    button.setAttribute('aria-current', item.id === activeId ? 'page' : 'false');
+    const entry = document.createElement('div');
+    entry.className = 'document-entry' + (item.id === activeId ? ' active' : '');
     const glyph = document.createElement('span');
     glyph.className = 'document-glyph';
     glyph.setAttribute('aria-hidden', 'true');
@@ -192,10 +197,52 @@ function renderDocumentList() {
     date.className = 'document-entry-date';
     date.textContent = new Date(item.updatedAt).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' });
     copy.append(name, date);
-    button.append(glyph, copy);
-    button.addEventListener('click', () => openDocument(item.id));
-    documentList.append(button);
+    const openButton = document.createElement('button');
+    openButton.className = 'document-open-button';
+    openButton.type = 'button';
+    openButton.setAttribute('aria-current', item.id === activeId ? 'page' : 'false');
+    openButton.append(glyph, copy);
+    openButton.addEventListener('click', () => openDocument(item.id));
+    const deleteButton = document.createElement('button');
+    deleteButton.className = 'document-delete-button';
+    deleteButton.type = 'button';
+    deleteButton.textContent = '×';
+    deleteButton.title = 'Supprimer « ' + cleanTitle(item.title) + ' »';
+    deleteButton.setAttribute('aria-label', 'Supprimer le document « ' + cleanTitle(item.title) + ' »');
+    deleteButton.addEventListener('click', () => deleteDocument(item.id));
+    entry.append(openButton, deleteButton);
+    documentList.append(entry);
   });
+}
+
+function deleteDocument(id) {
+  const item = documents.find(entry => entry.id === id);
+  if (!item) return;
+  const title = cleanTitle(id === activeId ? titleInput.value : item.title);
+  if (!window.confirm('Supprimer définitivement le document « ' + title + ' » de cet ordinateur ?')) return;
+
+  if (id === activeId) {
+    window.clearTimeout(saveTimer);
+    stopSpeech();
+  }
+  documents = documents.filter(entry => entry.id !== id);
+  writeDocuments();
+
+  if (id === activeId) {
+    activeId = null;
+    const nextDocument = [...documents].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (nextDocument) {
+      openDocument(nextDocument.id);
+      return;
+    }
+    titleInput.value = '';
+    titleInput.placeholder = 'Sans titre';
+    editor.innerHTML = '<p><br></p>';
+    setDocumentOpen(false);
+    saveState.textContent = 'Aucun document ouvert';
+    updateDocumentDetails();
+  }
+  renderDocumentList();
 }
 
 function openDocument(id) {
@@ -283,8 +330,12 @@ async function getStatus() {
     const status = await response.json();
     aiReady = status.ollama_online && status.model_ready;
     whisperReady = status.whisper_ready;
-    if (!status.tts_ready) {
-      document.querySelector('#voicePlaybackStatus').textContent = 'Lancez install.bat pour installer Qwen3-TTS.';
+    const selectedTtsReady = ttsModelSelect.value === 'qwen' ? status.qwen_tts_ready : status.pocket_tts_ready;
+    const playbackStatus = document.querySelector('#voicePlaybackStatus');
+    if (!selectedTtsReady) {
+      playbackStatus.textContent = 'Lancez InstallerPlume.bat pour installer les deux moteurs vocaux.';
+    } else if (playbackStatus.textContent.startsWith('Lancez InstallerPlume.bat')) {
+      playbackStatus.textContent = 'Choisissez une voix enregistrée ou une voix locale rapide.';
     }
     document.querySelector('#modelName').textContent = status.model.replace(':', ' · ').replace(/(^|[- ])([a-z])/g, (match, gap, letter) => gap + letter.toUpperCase());
     document.querySelector('#modelDetail').textContent = aiReady ? 'Modèle local prêt' : status.ollama_online ? 'Modèle à installer dans Ollama' : 'Ollama non démarré';
@@ -687,9 +738,65 @@ function insertPendingDictation(range, text) {
 
 function updateVoiceActions() {
   const hasVoice = voiceProfiles.some(voice => voice.id === voiceSelect.value);
-  readAloudButton.disabled = !currentDocument() || !hasVoice || Boolean(speechRequest || speakingAudio);
+  const hasSystemVoice = systemVoices.some(voice => systemVoiceValue(voice) === voiceSelect.value);
+  readAloudButton.disabled = !currentDocument() || !(hasVoice || hasSystemVoice) || Boolean(speechRequest || speakingAudio);
   stopReadingButton.disabled = !speechRequest && !speakingAudio;
   document.querySelector('#deleteVoiceButton').disabled = !hasVoice;
+}
+
+function systemVoiceValue(voice) {
+  return systemVoicePrefix + [voice.voiceURI, voice.name, voice.lang].join('|');
+}
+
+function renderVoiceOptions(selectedId = voiceSelect.value) {
+  voiceSelect.replaceChildren();
+  if (voiceProfiles.length) {
+    const recordedGroup = document.createElement('optgroup');
+    recordedGroup.label = 'Voix enregistrées';
+    voiceProfiles.forEach(voice => {
+      const option = document.createElement('option');
+      option.value = voice.id;
+      option.textContent = voice.name;
+      recordedGroup.append(option);
+    });
+    voiceSelect.append(recordedGroup);
+  }
+  if (systemVoices.length) {
+    const systemGroup = document.createElement('optgroup');
+    systemGroup.label = 'Voix locales de Windows · rapides';
+    systemVoices.forEach(voice => {
+      const option = document.createElement('option');
+      option.value = systemVoiceValue(voice);
+      option.textContent = voice.name + ' · ' + voice.lang;
+      systemGroup.append(option);
+    });
+    voiceSelect.append(systemGroup);
+  }
+  const availableIds = Array.from(voiceSelect.options, option => option.value);
+  if (!availableIds.includes(selectedId)) {
+    selectedId = voiceProfiles[0]?.id || (systemVoices[0] && systemVoiceValue(systemVoices[0])) || '';
+  }
+  if (!availableIds.length) {
+    const option = document.createElement('option');
+    option.value = '';
+    option.textContent = 'Aucune voix locale disponible';
+    voiceSelect.append(option);
+  }
+  voiceSelect.value = selectedId;
+  const playbackStatus = document.querySelector('#voicePlaybackStatus');
+  if (!voiceProfiles.length && !systemVoices.length) {
+    playbackStatus.textContent = 'Aucune voix française locale détectée. Ajoutez-en une dans les paramètres vocaux de Windows.';
+  } else if (playbackStatus.textContent.startsWith('Aucune voix française locale détectée.')) {
+    playbackStatus.textContent = 'Choisissez une voix enregistrée ou une voix locale rapide.';
+  }
+  updateVoiceActions();
+}
+
+function refreshSystemVoices() {
+  systemVoices = 'speechSynthesis' in window
+    ? window.speechSynthesis.getVoices().filter(voice => voice.localService && /^fr(?:[-_]|$)/i.test(voice.lang))
+    : [];
+  renderVoiceOptions();
 }
 
 async function loadVoiceProfiles() {
@@ -697,31 +804,17 @@ async function loadVoiceProfiles() {
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || 'Impossible de charger les voix enregistrées.');
   if (!Array.isArray(result.voices)) throw new Error('Réponse invalide lors du chargement des voix.');
-  const selectedId = voiceSelect.value;
+  const selectedId = voiceSelectionInitialized ? voiceSelect.value : '';
   voiceProfiles = result.voices;
-  voiceSelect.replaceChildren();
-  if (!voiceProfiles.length) {
-    const option = document.createElement('option');
-    option.value = '';
-    option.textContent = 'Aucune voix enregistrée';
-    voiceSelect.append(option);
-  } else {
-    voiceProfiles.forEach(voice => {
-      const option = document.createElement('option');
-      option.value = voice.id;
-      option.textContent = voice.name;
-      voiceSelect.append(option);
-    });
-    voiceSelect.value = voiceProfiles.some(voice => voice.id === selectedId) ? selectedId : voiceProfiles[0].id;
-  }
-  updateVoiceActions();
+  voiceSelectionInitialized = true;
+  renderVoiceOptions(selectedId);
 }
 
 function updateVoiceSaveButton() {
   document.querySelector('#saveVoiceButton').disabled = !(
     voiceSampleBlob &&
     document.querySelector('#voiceName').value.trim() &&
-    document.querySelector('#voiceTranscript').value.trim() &&
+    document.querySelector('#voiceSampleText').value.trim() &&
     document.querySelector('#voiceConsent').checked
   );
 }
@@ -878,7 +971,7 @@ async function saveVoiceProfile() {
   try {
     const form = new FormData();
     form.append('name', document.querySelector('#voiceName').value.trim());
-    form.append('transcript', document.querySelector('#voiceTranscript').value.trim());
+    form.append('transcript', document.querySelector('#voiceSampleText').value.trim());
     form.append('consent', String(document.querySelector('#voiceConsent').checked));
     form.append('audio', voiceSampleBlob, 'voice-sample.wav');
     const response = await fetch('/api/voices', { method: 'POST', body: form });
@@ -913,6 +1006,10 @@ function stopSpeech() {
     speechRequest.abort();
     speechRequest = null;
   }
+  if (systemSpeechActive && 'speechSynthesis' in window) {
+    window.speechSynthesis.cancel();
+    systemSpeechActive = false;
+  }
   if (speakingAudio) {
     speakingAudio.pause();
     speakingAudio.src = '';
@@ -925,30 +1022,72 @@ function stopSpeech() {
   updateVoiceActions();
 }
 
-function splitSpeechText(text, maxLength = 400) {
+function splitSpeechText(text, maxLength = 400, firstChunkLength = 160) {
   const chunks = [];
   let remaining = text.replace(/\s+/g, ' ').trim();
-  while (remaining.length > maxLength) {
+  let chunkLength = Math.min(maxLength, firstChunkLength);
+  while (remaining.length > chunkLength) {
     const punctuation = Math.max(
-      remaining.lastIndexOf('. ', maxLength - 1),
-      remaining.lastIndexOf('! ', maxLength - 1),
-      remaining.lastIndexOf('? ', maxLength - 1),
-      remaining.lastIndexOf('; ', maxLength - 1),
+      remaining.lastIndexOf('. ', chunkLength - 1),
+      remaining.lastIndexOf('! ', chunkLength - 1),
+      remaining.lastIndexOf('? ', chunkLength - 1),
+      remaining.lastIndexOf('; ', chunkLength - 1),
     );
-    let boundary = punctuation >= maxLength / 2 ? punctuation + 1 : remaining.lastIndexOf(' ', maxLength);
-    if (boundary <= 0) boundary = maxLength;
+    let boundary = punctuation >= chunkLength / 2 ? punctuation + 1 : remaining.lastIndexOf(' ', chunkLength);
+    if (boundary <= 0) boundary = chunkLength;
     chunks.push(remaining.slice(0, boundary).trim());
     remaining = remaining.slice(boundary).trim();
+    chunkLength = maxLength;
   }
   if (remaining) chunks.push(remaining);
   return chunks;
 }
 
-async function requestSpeechAudio(text, voiceId, signal) {
+function readWithSystemVoice(text, voice, signal, status) {
+  const chunks = splitSpeechText(text, 240, 240);
+  return new Promise((resolve, reject) => {
+    let index = 0;
+    const finish = (callback, value) => {
+      signal.removeEventListener('abort', onAbort);
+      callback(value);
+    };
+    const onAbort = () => {
+      window.speechSynthesis.cancel();
+      finish(resolve);
+    };
+    const speakNext = () => {
+      if (signal.aborted) {
+        finish(resolve);
+        return;
+      }
+      if (index >= chunks.length) {
+        finish(resolve);
+        return;
+      }
+      const utterance = new SpeechSynthesisUtterance(chunks[index]);
+      utterance.voice = voice;
+      utterance.lang = voice.lang;
+      status.textContent = 'Lecture locale du passage ' + (index + 1) + ' sur ' + chunks.length + '.';
+      utterance.addEventListener('end', () => {
+        index++;
+        speakNext();
+      }, { once: true });
+      utterance.addEventListener('error', event => {
+        if (signal.aborted) finish(resolve);
+        else finish(reject, new Error('La voix locale n’a pas pu lire le document : ' + event.error));
+      }, { once: true });
+      window.speechSynthesis.speak(utterance);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    speakNext();
+  });
+}
+
+async function requestSpeechAudio(text, voiceId, ttsModel, signal) {
   const response = await fetch('/api/speak', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text, voice_id: voiceId }),
+    body: JSON.stringify({ text, voice_id: voiceId, tts_model: ttsModel }),
     signal,
   });
   if (!response.ok) {
@@ -964,21 +1103,39 @@ async function readDocumentAloud() {
     showToast('Le document ne contient aucun texte à lire.', true);
     return;
   }
-  const chunks = splitSpeechText(text);
   const controller = new AbortController();
   stopSpeech();
   speechRequest = controller;
   updateVoiceActions();
   const status = document.querySelector('#voicePlaybackStatus');
   const voiceId = voiceSelect.value;
-  const aborted = new Promise(resolve => controller.signal.addEventListener('abort', resolve, { once: true }));
+  const ttsModel = ttsModelSelect.value;
   try {
-    status.textContent = 'Génération du passage 1 sur ' + chunks.length + '… Le premier lancement télécharge le modèle vocal.';
-    let currentBlob = await requestSpeechAudio(chunks[0], voiceId, controller.signal);
+    if (voiceId.startsWith(systemVoicePrefix)) {
+      const voice = systemVoices.find(item => systemVoiceValue(item) === voiceId);
+      if (!voice) throw new Error('Cette voix locale n’est plus disponible. Choisissez une autre voix.');
+      status.textContent = 'Démarrage de la lecture avec la voix locale…';
+      systemSpeechActive = true;
+      try {
+        await readWithSystemVoice(text, voice, controller.signal, status);
+      } finally {
+        systemSpeechActive = false;
+      }
+      if (controller.signal.aborted) return;
+      speechRequest = null;
+      status.textContent = 'Lecture terminée.';
+      return;
+    }
+
+    const chunks = splitSpeechText(text);
+    const aborted = new Promise(resolve => controller.signal.addEventListener('abort', resolve, { once: true }));
+    const modelName = ttsModel === 'qwen' ? 'Qwen3-TTS' : 'Pocket TTS';
+    status.textContent = 'Génération du passage 1 sur ' + chunks.length + '… Le premier lancement télécharge le modèle ' + modelName + '.';
+    let currentBlob = await requestSpeechAudio(chunks[0], voiceId, ttsModel, controller.signal);
     for (let index = 0; index < chunks.length; index++) {
       if (controller.signal.aborted) return;
       const nextBlobPromise = index + 1 < chunks.length
-        ? requestSpeechAudio(chunks[index + 1], voiceId, controller.signal)
+        ? requestSpeechAudio(chunks[index + 1], voiceId, ttsModel, controller.signal)
             .then(blob => ({ blob }))
             .catch(error => ({ error }))
         : null;
@@ -1045,6 +1202,10 @@ document.querySelector('#improveButton').addEventListener('click', () => improve
 document.querySelector('#improveSelectionButton').addEventListener('click', () => improveText(true));
 document.querySelector('#dictateButton').addEventListener('click', () => dictationActive ? stopDictation() : startDictation());
 voiceSelect.addEventListener('change', updateVoiceActions);
+ttsModelSelect.addEventListener('change', () => {
+  localStorage.setItem(ttsModelStorageKey, ttsModelSelect.value);
+  getStatus();
+});
 readAloudButton.addEventListener('click', readDocumentAloud);
 stopReadingButton.addEventListener('click', stopSpeech);
 stopReadingButton.addEventListener('click', () => {
@@ -1054,7 +1215,7 @@ document.querySelector('#manageVoicesButton').addEventListener('click', () => {
   clearVoicePreview();
   voiceSampleBlob = null;
   document.querySelector('#voiceName').value = '';
-  document.querySelector('#voiceTranscript').value = suggestedVoiceTranscript;
+  document.querySelector('#voiceSampleText').value = suggestedVoiceText;
   document.querySelector('#voiceConsent').checked = false;
   document.querySelector('#voiceRecordStatus').textContent = 'Aucun échantillon enregistré.';
   document.querySelector('#recordVoiceButton').textContent = 'Enregistrer l’échantillon';
@@ -1062,7 +1223,7 @@ document.querySelector('#manageVoicesButton').addEventListener('click', () => {
   document.querySelector('#voiceDialog').showModal();
 });
 document.querySelector('#useSuggestedVoiceText').addEventListener('click', () => {
-  document.querySelector('#voiceTranscript').value = suggestedVoiceTranscript;
+  document.querySelector('#voiceSampleText').value = suggestedVoiceText;
   updateVoiceSaveButton();
 });
 document.querySelector('#recordVoiceButton').addEventListener('click', () => {
@@ -1077,10 +1238,14 @@ document.querySelector('#voiceDialog').addEventListener('close', () => {
 });
 document.querySelector('#cancelVoiceButton').addEventListener('click', () => document.querySelector('#voiceDialog').close());
 document.querySelector('#voiceName').addEventListener('input', updateVoiceSaveButton);
-document.querySelector('#voiceTranscript').addEventListener('input', updateVoiceSaveButton);
+document.querySelector('#voiceSampleText').addEventListener('input', updateVoiceSaveButton);
 document.querySelector('#voiceConsent').addEventListener('change', updateVoiceSaveButton);
 document.querySelector('#saveVoiceButton').addEventListener('click', saveVoiceProfile);
 document.querySelector('#deleteVoiceButton').addEventListener('click', deleteSelectedVoice);
+if ('speechSynthesis' in window) {
+  window.speechSynthesis.addEventListener('voiceschanged', refreshSystemVoices);
+  refreshSystemVoices();
+}
 const voicePanelToggle = document.querySelector('#voicePanelToggle');
 const assistantPanel = document.querySelector('#assistantPanel');
 voicePanelToggle.addEventListener('click', () => {
