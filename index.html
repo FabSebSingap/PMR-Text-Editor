@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f4ef">
+  <title>Plume — Éditeur</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Plume, accueil">
+        <span class="brand-mark" aria-hidden="true">P</span>
+        <span class="brand-name">Plume</span>
+      </a>
+      <div class="connection" id="connectionStatus" role="status">
+        <span class="connection-dot"></span><span id="connectionText">Vérification des IA locales…</span>
+      </div>
+      <div class="top-actions">
+        <span class="save-state" id="saveState">Enregistré sur cet appareil</span>
+        <div class="save-control">
+          <button class="button button-quiet" id="saveButton" type="button" title="Enregistrer le document sur le disque (Ctrl+S)">Enregistrer</button>
+          <button class="button save-menu-toggle" id="saveMenuToggle" type="button" aria-label="Choisir le format d’enregistrement" aria-haspopup="menu" aria-expanded="false">▾</button>
+          <div class="save-menu" id="saveMenu" role="menu" hidden>
+            <button type="button" role="menuitem" data-save-format="plumelocal"><strong>Plume</strong><span>Format natif · .plumelocal</span></button>
+            <button type="button" role="menuitem" data-save-format="docx"><strong>Microsoft Word</strong><span>Document Word · .docx</span></button>
+          </div>
+        </div>
+        <button class="button button-primary" id="exportButton" type="button" title="Télécharger le document en texte">Exporter .txt</button>
+        <button class="button button-quit" id="quitButton" type="button">Quitter</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <aside class="sidebar" aria-label="Documents">
+        <button class="new-document" id="newDocumentButton" type="button"><span aria-hidden="true">+</span> Nouveau document</button>
+        <div class="sidebar-heading"><span>VOTRE ESPACE</span><span class="local-label">LOCAL</span></div>
+        <div class="document-list" id="documentList" aria-live="polite"></div>
+        <div class="sidebar-bottom">
+          <button class="side-action" id="openButton" type="button"><span class="side-icon" aria-hidden="true">↗</span> Ouvrir un fichier</button>
+          <input id="fileInput" type="file" accept=".plumelocal,.txt,.md,.html,.htm,application/json,text/plain,text/markdown,text/html" hidden>
+          <div class="privacy-note"><span class="privacy-icon" aria-hidden="true">◉</span><span>Vos textes restent sur cet ordinateur.</span></div>
+        </div>
+      </aside>
+
+      <section class="editor-column" aria-label="Éditeur de texte">
+        <div class="document-heading">
+          <div class="breadcrumb"><span>Mes documents</span><span aria-hidden="true">/</span><span id="breadcrumbTitle">Sans titre</span></div>
+          <div class="document-title-row">
+            <input id="documentTitle" class="document-title" type="text" maxlength="100" value="Sans titre" aria-label="Titre du document">
+            <button class="close-document-button" id="closeDocumentButton" type="button">Fermer le document</button>
+          </div>
+          <div class="document-meta"><span id="wordCount">0 mots</span><span class="meta-separator"></span><span id="readingTime">1 min de lecture</span></div>
+        </div>
+
+        <div class="toolbar" role="toolbar" aria-label="Mise en forme">
+          <label class="sr-only" for="blockStyle">Style du paragraphe</label>
+          <select id="blockStyle" class="style-select" aria-label="Style du paragraphe">
+            <option value="p">Texte normal</option><option value="h1">Titre 1</option><option value="h2">Titre 2</option><option value="h3">Titre 3</option>
+          </select>
+          <span class="toolbar-divider"></span>
+          <button class="tool-button tool-letter" data-command="bold" type="button" title="Gras (Ctrl+B)" aria-label="Gras"><b>B</b></button>
+          <button class="tool-button tool-letter italic" data-command="italic" type="button" title="Italique (Ctrl+I)" aria-label="Italique">I</button>
+          <button class="tool-button tool-letter underline" data-command="underline" type="button" title="Souligné (Ctrl+U)" aria-label="Souligné">U</button>
+          <span class="toolbar-divider"></span>
+          <button class="tool-button" data-command="insertUnorderedList" type="button" title="Liste à puces" aria-label="Liste à puces">•≡</button>
+          <button class="tool-button" data-command="insertOrderedList" type="button" title="Liste numérotée" aria-label="Liste numérotée">1≡</button>
+          <span class="toolbar-divider"></span>
+          <button class="tool-button align-button" data-command="justifyLeft" type="button" title="Aligner à gauche" aria-label="Aligner à gauche">☰</button>
+          <button class="tool-button" data-command="justifyCenter" type="button" title="Centrer" aria-label="Centrer">≡</button>
+          <button class="tool-button clear-button" id="clearFormatButton" type="button" title="Effacer la mise en forme" aria-label="Effacer la mise en forme">Tx</button>
+          <span class="toolbar-spacer"></span>
+          <button class="tool-button print-button" id="printButton" type="button" title="Imprimer (Ctrl+P)" aria-label="Imprimer">Imprimer</button>
+        </div>
+
+        <div class="paper-wrap">
+          <article id="editor" class="paper" contenteditable="true" role="textbox" aria-label="Contenu du document" aria-multiline="true" spellcheck="true"><p><br></p></article>
+        </div>
+
+        <div class="editor-footer">
+          <div class="dictation-controls">
+            <button id="dictateButton" class="dictate-button" type="button" aria-pressed="false">
+              <span class="mic-icon" aria-hidden="true">●</span><span id="dictateLabel">Dicter</span><span class="dictate-shortcut">FR</span>
+            </button>
+            <label class="smart-toggle"><input id="smartDictation" type="checkbox" checked><span class="toggle-track" aria-hidden="true"></span><span>Retouche IA</span></label>
+          </div>
+          <span id="dictationStatus" class="dictation-status" role="status">Dictée française, traitée sur cet ordinateur</span>
+        </div>
+      </section>
+
+      <aside class="assistant-panel" id="assistantPanel" aria-label="Assistant de rédaction">
+        <div class="assistant-heading">
+          <div class="assistant-title-wrap"><span class="assistant-mark" aria-hidden="true">✳</span><div><h2>Atelier</h2><p>Votre éditeur local</p></div></div>
+          <span class="offline-chip"><span></span> SUR CET APPAREIL</span>
+        </div>
+        <div class="assistant-content">
+          <div class="assistant-intro"><span class="eyebrow">ASSISTANT DE RÉDACTION</span><p>Affinez votre texte, gardez votre voix.</p></div>
+          <section class="voice-reader" aria-label="Lecture vocale">
+            <label class="field-label" for="voiceSelect">Lire avec la voix de</label>
+            <select id="voiceSelect" class="field-select" aria-label="Voix de lecture">
+              <option value="">Chargement des voix…</option>
+            </select>
+            <div class="voice-reader-actions">
+              <button id="readAloudButton" class="improve-button" type="button" disabled>Lire le document</button>
+              <button id="stopReadingButton" class="selection-button" type="button" disabled>Arrêter la lecture</button>
+            </div>
+            <p id="voicePlaybackStatus" class="voice-playback-status" role="status">Choisissez une voix enregistrée pour commencer.</p>
+            <button id="manageVoicesButton" class="voice-manage-button" type="button">Enregistrer une voix…</button>
+            <button id="deleteVoiceButton" class="voice-delete-button" type="button" disabled>Supprimer cette voix</button>
+            <p class="voice-privacy-note">Voix et documents traités localement. Enregistrez uniquement une personne qui a donné son accord explicite.</p>
+          </section>
+          <label class="field-label" for="goalSelect">Je veux</label>
+          <select id="goalSelect" class="field-select">
+            <option>Corriger et améliorer</option><option>Rendre plus concis</option><option>Développer les idées</option><option>Reformuler complètement</option><option>Structurer le texte</option>
+          </select>
+          <label class="field-label" for="toneSelect">Avec un ton</label>
+          <select id="toneSelect" class="field-select">
+            <option>Clair et naturel</option><option>Professionnel</option><option>Chaleureux</option><option>Convaincant</option><option>Académique</option><option>Simple et accessible</option>
+          </select>
+          <label class="field-label" for="instructions">Consignes <span class="optional-label">FACULTATIF</span></label>
+          <textarea id="instructions" class="instructions-field" rows="3" placeholder="Ex. : conserve le tutoiement, raccourcis les phrases…"></textarea>
+          <button id="improveButton" class="improve-button" type="button"><span aria-hidden="true">✳</span> Améliorer le document</button>
+          <button id="improveSelectionButton" class="selection-button" type="button">Améliorer la sélection</button>
+          <div class="assistant-rule"></div>
+          <div class="model-info"><span class="model-indicator" id="modelIndicator"></span><div><strong id="modelName">Qwen 3 · 4B</strong><span id="modelDetail">Modèle local Ollama</span></div><span class="model-lock" title="Traitement local uniquement" aria-label="Traitement local uniquement">●</span></div>
+          <p class="assistant-footnote">Le texte n’est envoyé qu’au modèle local installé sur votre ordinateur.</p>
+        </div>
+        <div class="assistant-bottom"><span class="sparkle" aria-hidden="true">✳</span><span>Écrivez à votre façon.</span></div>
+      </aside>
+    </main>
+  </div>
+  <button id="voicePanelToggle" class="voice-panel-toggle" type="button" aria-controls="assistantPanel" aria-expanded="false">Voix et atelier</button>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <dialog id="quitDialog" class="quit-dialog" aria-labelledby="quitDialogTitle">
+    <h2 id="quitDialogTitle">Quitter Plume ?</h2>
+    <p>Voulez-vous enregistrer le document en cours sur le disque avant de quitter ?</p>
+    <div class="quit-dialog-actions">
+      <button class="button" id="cancelQuitButton" type="button">Continuer à écrire</button>
+      <button class="button button-quit" id="quitWithoutSavingButton" type="button">Quitter sans enregistrer</button>
+      <button class="button button-primary" id="saveAndQuitButton" type="button">Enregistrer et quitter</button>
+    </div>
+  </dialog>
+  <dialog id="voiceDialog" class="voice-dialog" aria-labelledby="voiceDialogTitle">
+    <h2 id="voiceDialogTitle">Enregistrer une voix</h2>
+    <p>Qwen3-TTS utilise cet échantillon et sa transcription exacte pour cloner le timbre. Lisez le texte proposé mot pour mot, d’une voix naturelle, pendant 5 à 15 secondes. Enregistrez dans une pièce calme, puis écoutez l’aperçu avant d’ajouter la voix.</p>
+    <label class="field-label" for="voiceName">Nom de cette voix</label>
+    <input id="voiceName" class="voice-text-input" type="text" maxlength="50" autocomplete="off" placeholder="Ex. : Ma voix">
+    <div class="voice-transcript-heading">
+      <label class="field-label" for="voiceTranscript">Texte à lire dans l’échantillon</label>
+      <button id="useSuggestedVoiceText" class="voice-suggestion-button" type="button">Texte proposé</button>
+    </div>
+    <textarea id="voiceTranscript" class="voice-transcript-input" maxlength="500" rows="4">Bonjour et bienvenue. Je vais vous lire ce texte d’une voix claire et naturelle. Prenons le temps de bien articuler chaque mot, sans nous presser. Aujourd’hui, le ciel est calme et lumineux.</textarea>
+    <label class="voice-consent">
+      <input id="voiceConsent" type="checkbox">
+      <span>Je confirme que cette personne a explicitement accepté l’enregistrement et la reproduction de sa voix.</span>
+    </label>
+    <div class="voice-record-row">
+      <button id="recordVoiceButton" class="button button-primary" type="button">Enregistrer l’échantillon</button>
+      <span id="voiceRecordStatus" role="status">Aucun échantillon enregistré.</span>
+    </div>
+    <audio id="voiceSamplePreview" class="voice-sample-preview" controls hidden></audio>
+    <div class="quit-dialog-actions">
+      <button id="cancelVoiceButton" class="button" type="button">Annuler</button>
+      <button id="saveVoiceButton" class="button button-primary" type="button" disabled>Ajouter la voix</button>
+    </div>
+  </dialog>
+  <script src="/app.js" defer></script>
+</body>
+</html>
