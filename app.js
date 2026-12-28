@@ -6,17 +6,22 @@ const saveState = document.querySelector('#saveState');
 const dictationStatus = document.querySelector('#dictationStatus');
 const voiceSelect = document.querySelector('#voiceSelect');
 const ttsModelSelect = document.querySelector('#ttsModelSelect');
+const kokoroVoiceSelect = document.querySelector('#kokoroVoiceSelect');
 const readAloudButton = document.querySelector('#readAloudButton');
 const stopReadingButton = document.querySelector('#stopReadingButton');
 const storageKey = 'plume-local-documents-v1';
 const ttsModelStorageKey = 'plume-tts-model-v1';
 const systemVoicePrefix = 'local-system:';
 const suggestedVoiceText = 'Bonjour et bienvenue. Je vais vous lire ce texte d’une voix claire et naturelle. Prenons le temps de bien articuler chaque mot, sans nous presser. Aujourd’hui, le ciel est calme et lumineux.';
-ttsModelSelect.value = localStorage.getItem(ttsModelStorageKey) === 'qwen' ? 'qwen' : 'pocket';
+const savedTtsModel = localStorage.getItem(ttsModelStorageKey);
+const supportedTtsModels = ['pocket', 'qwen', 'chatterbox-turbo', 'chatterbox-nano', 'kokoro'];
+ttsModelSelect.value = supportedTtsModels.includes(savedTtsModel) ? savedTtsModel : 'pocket';
+if (savedTtsModel === 'gemini') localStorage.setItem(ttsModelStorageKey, 'pocket');
 let documents = [];
 let voiceProfiles = [];
 let systemVoices = [];
 let voiceSelectionInitialized = false;
+let lastLocalVoiceId = '';
 let activeId = null;
 let saveTimer = null;
 let toastTimer = null;
@@ -24,6 +29,8 @@ let selectedSaveFormat = 'plumelocal';
 const savedFileHandles = new Map();
 let whisperReady = false;
 let aiReady = false;
+let chatterboxReady = false;
+let kokoroReady = false;
 let recorder = null;
 let microphoneStream = null;
 let insertionRange = null;
@@ -94,7 +101,7 @@ function saveCurrentDocument() {
 function setDocumentOpen(isOpen) {
   titleInput.disabled = !isOpen;
   editor.contentEditable = String(isOpen);
-  document.querySelectorAll('#saveButton, #saveMenuToggle, #exportButton, #closeDocumentButton, #printButton, #improveButton, #improveSelectionButton, #dictateButton, .toolbar select, .toolbar button')
+  document.querySelectorAll('#saveButton, #saveMenuToggle, #exportButton, #closeDocumentButton, #printButton, #improveButton, #improveSelectionButton, #translationLanguageSelect, #translateButton, #translateSelectionButton, #dictateButton, .toolbar select, .toolbar button')
     .forEach(button => { button.disabled = !isOpen; });
   updateVoiceActions();
 }
@@ -235,18 +242,16 @@ function deleteDocument(id) {
       openDocument(nextDocument.id);
       return;
     }
-    titleInput.value = '';
-    titleInput.placeholder = 'Sans titre';
-    editor.innerHTML = '<p><br></p>';
-    setDocumentOpen(false);
-    saveState.textContent = 'Aucun document ouvert';
-    updateDocumentDetails();
+    clearOpenDocumentView();
   }
   renderDocumentList();
 }
 
 function openDocument(id) {
-  if (id === activeId) return;
+  if (id === activeId) {
+    closeDocumentsPanel();
+    return;
+  }
   stopSpeech();
   saveCurrentDocument();
   const item = documents.find(entry => entry.id === id);
@@ -257,6 +262,7 @@ function openDocument(id) {
   setDocumentOpen(true);
   updateDocumentDetails();
   renderDocumentList();
+  closeDocumentsPanel();
 }
 
 function createDocument(title = 'Sans titre', content = '<p><br></p>') {
@@ -271,15 +277,19 @@ function createDocument(title = 'Sans titre', content = '<p><br></p>') {
   updateDocumentDetails();
   writeDocuments();
   renderDocumentList();
+  closeDocumentsPanel();
   editor.focus();
 }
 
-function closeCurrentDocument() {
-  if (!currentDocument()) return;
-  if (!window.confirm('Fermer le document en cours ? Il restera dans votre espace et pourra être rouvert.')) return;
-  stopSpeech();
-  window.clearTimeout(saveTimer);
-  saveCurrentDocument();
+function closeDocumentsPanel() {
+  const panel = document.querySelector('#documentPanel');
+  panel.classList.remove('is-open');
+  const toggle = document.querySelector('#documentPanelToggle');
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.textContent = 'Documents';
+}
+
+function clearOpenDocumentView() {
   activeId = null;
   titleInput.value = '';
   titleInput.placeholder = 'Sans titre';
@@ -288,6 +298,15 @@ function closeCurrentDocument() {
   saveState.textContent = 'Aucun document ouvert';
   updateDocumentDetails();
   renderDocumentList();
+}
+
+function closeCurrentDocument() {
+  if (!currentDocument()) return;
+  if (!window.confirm('Fermer le document en cours ? Il restera dans votre espace et pourra être rouvert.')) return;
+  stopSpeech();
+  window.clearTimeout(saveTimer);
+  saveCurrentDocument();
+  clearOpenDocumentView();
 }
 
 async function quitPlume() {
@@ -330,13 +349,32 @@ async function getStatus() {
     const status = await response.json();
     aiReady = status.ollama_online && status.model_ready;
     whisperReady = status.whisper_ready;
-    const selectedTtsReady = ttsModelSelect.value === 'qwen' ? status.qwen_tts_ready : status.pocket_tts_ready;
+    chatterboxReady = status.chatterbox_tts_ready;
+    kokoroReady = status.kokoro_tts_ready;
+    const selectedTtsReady = ttsModelSelect.value === 'kokoro'
+      ? kokoroReady
+      : ttsModelSelect.value.startsWith('chatterbox-')
+        ? chatterboxReady
+        : ttsModelSelect.value === 'qwen' ? status.qwen_tts_ready : status.pocket_tts_ready;
     const playbackStatus = document.querySelector('#voicePlaybackStatus');
     if (!selectedTtsReady) {
-      playbackStatus.textContent = 'Lancez InstallerPlume.bat pour installer les deux moteurs vocaux.';
-    } else if (playbackStatus.textContent.startsWith('Lancez InstallerPlume.bat')) {
+      playbackStatus.textContent = ttsModelSelect.value === 'kokoro'
+        ? 'Lancez InstallerKokoro.bat pour installer Kokoro dans son environnement isolé.'
+        : ttsModelSelect.value.startsWith('chatterbox-')
+          ? 'Lancez InstallerChatterbox.bat pour installer Chatterbox dans son environnement isolé.'
+          : 'Lancez InstallerPlume.bat pour installer les moteurs vocaux locaux.';
+    } else if (ttsModelSelect.value === 'kokoro') {
+      playbackStatus.textContent = 'Kokoro utilise des voix prédéfinies en français et dans d’autres langues. Choisissez la voix adaptée au texte.';
+    } else if (ttsModelSelect.value.startsWith('chatterbox-')) {
+      playbackStatus.textContent = 'Chatterbox est conçu pour lire l’anglais. Utilisez un échantillon vocal de plus de 5 secondes.';
+    } else if (playbackStatus.textContent.startsWith('Lancez InstallerPlume.bat') ||
+      playbackStatus.textContent.startsWith('Lancez InstallerChatterbox.bat') ||
+      playbackStatus.textContent.startsWith('Lancez InstallerKokoro.bat') ||
+      playbackStatus.textContent.startsWith('Kokoro utilise des voix prédéfinies') ||
+      playbackStatus.textContent.startsWith('Chatterbox est conçu')) {
       playbackStatus.textContent = 'Choisissez une voix enregistrée ou une voix locale rapide.';
     }
+    updateVoiceActions();
     document.querySelector('#modelName').textContent = status.model.replace(':', ' · ').replace(/(^|[- ])([a-z])/g, (match, gap, letter) => gap + letter.toUpperCase());
     document.querySelector('#modelDetail').textContent = aiReady ? 'Modèle local prêt' : status.ollama_online ? 'Modèle à installer dans Ollama' : 'Ollama non démarré';
     modelIndicator.classList.toggle('is-ready', aiReady);
@@ -387,6 +425,52 @@ async function improveText(useSelection) {
     else editor.innerHTML = textToHtml(result.text);
     scheduleSave();
     showToast('Texte révisé avec le modèle local.');
+  } catch (error) {
+    showToast(error.message, true);
+  } finally {
+    button.disabled = false;
+    button.innerHTML = originalMarkup;
+  }
+}
+
+async function translateText(useSelection) {
+  const selection = window.getSelection();
+  const range = useSelection && selection && !selection.isCollapsed && editor.contains(selection.anchorNode)
+    ? selection.getRangeAt(0).cloneRange()
+    : null;
+  if (useSelection && !range) {
+    showToast('Sélectionnez d’abord un passage dans le document.', true);
+    return;
+  }
+  const source = range ? range.toString() : editor.innerText.trim();
+  if (!source) {
+    showToast('Le document est vide.', true);
+    return;
+  }
+  const documentId = activeId;
+  const originalContent = editor.innerHTML;
+  const button = document.querySelector(useSelection ? '#translateSelectionButton' : '#translateButton');
+  const originalMarkup = button.innerHTML;
+  button.disabled = true;
+  button.textContent = 'Traduction locale en cours…';
+  try {
+    const response = await fetch('/api/translate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: source,
+        language: document.querySelector('#translationLanguageSelect').value
+      })
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'La traduction a échoué.');
+    if (activeId !== documentId || editor.innerHTML !== originalContent) {
+      throw new Error('Le document a changé pendant la traduction. Le résultat n’a pas été appliqué.');
+    }
+    if (range) insertTextAtRange(range, result.text);
+    else editor.innerHTML = textToHtml(result.text);
+    scheduleSave();
+    showToast('Texte traduit avec le modèle local.');
   } catch (error) {
     showToast(error.message, true);
   } finally {
@@ -458,10 +542,10 @@ function downloadBlob(blob, filename) {
 
 async function openFile(file) {
   if (!file) return;
-  const source = await file.text();
-  const title = file.name.replace(/\.(txt|md|html?)$/i, '') || 'Sans titre';
+  const title = file.name.replace(/\.(plumelocal|docx|txt|md|html?)$/i, '') || 'Sans titre';
   let content;
   if (/\.plumelocal$/i.test(file.name)) {
+    const source = await file.text();
     const saved = JSON.parse(source);
     if (saved.format !== 'PlumeLocal' || typeof saved.content !== 'string') {
       throw new Error('Ce fichier Plume est invalide.');
@@ -469,14 +553,24 @@ async function openFile(file) {
     createDocument(cleanTitle(saved.title || title), sanitizeDocumentHtml(saved.content));
     showToast('Document Plume ouvert.');
     return;
+  } else if (/\.docx$/i.test(file.name)) {
+    const formData = new FormData();
+    formData.append('file', file, file.name);
+    const response = await fetch('/api/import/docx', { method: 'POST', body: formData });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Impossible d’ouvrir ce document Word.');
+    if (typeof result.content !== 'string') throw new Error('Le document Word ne contient aucun texte lisible.');
+    content = sanitizeDocumentHtml(result.content);
   } else if (/\.html?$/i.test(file.name)) {
+    const source = await file.text();
     const parsed = new DOMParser().parseFromString(source, 'text/html');
     content = textToHtml(parsed.body.innerText || parsed.body.textContent || '');
   } else {
+    const source = await file.text();
     content = textToHtml(source.replace(/^\uFEFF/, ''));
   }
   createDocument(title, content);
-  showToast('Document ouvert depuis cet appareil.');
+  showToast(/\.docx$/i.test(file.name) ? 'Document Word ouvert depuis cet appareil.' : 'Document ouvert depuis cet appareil.');
 }
 
 function sanitizeDocumentHtml(source) {
@@ -737,11 +831,25 @@ function insertPendingDictation(range, text) {
 }
 
 function updateVoiceActions() {
-  const hasVoice = voiceProfiles.some(voice => voice.id === voiceSelect.value);
+  const selectedProfile = selectedVoiceProfile();
   const hasSystemVoice = systemVoices.some(voice => systemVoiceValue(voice) === voiceSelect.value);
-  readAloudButton.disabled = !currentDocument() || !(hasVoice || hasSystemVoice) || Boolean(speechRequest || speakingAudio);
+  const usesKokoro = ttsModelSelect.value === 'kokoro';
+  const chatterboxUnavailable = !hasSystemVoice && ttsModelSelect.value.startsWith('chatterbox-') && !chatterboxReady;
+  document.querySelector('#recordedVoiceLabel').hidden = usesKokoro;
+  voiceSelect.hidden = usesKokoro;
+  document.querySelector('#kokoroVoiceLabel').hidden = !usesKokoro;
+  kokoroVoiceSelect.hidden = !usesKokoro;
+  readAloudButton.disabled = !currentDocument() ||
+    (usesKokoro ? !kokoroReady || !kokoroVoiceSelect.value : !(selectedProfile || hasSystemVoice) || chatterboxUnavailable) ||
+    Boolean(speechRequest || speakingAudio);
   stopReadingButton.disabled = !speechRequest && !speakingAudio;
-  document.querySelector('#deleteVoiceButton').disabled = !hasVoice;
+  const deleteButton = document.querySelector('#deleteVoiceButton');
+  deleteButton.disabled = usesKokoro || !selectedProfile;
+  deleteButton.textContent = 'Supprimer cette voix';
+}
+
+function selectedVoiceProfile() {
+  return voiceProfiles.find(voice => voice.id === voiceSelect.value) || null;
 }
 
 function systemVoiceValue(voice) {
@@ -804,7 +912,9 @@ async function loadVoiceProfiles() {
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || 'Impossible de charger les voix enregistrées.');
   if (!Array.isArray(result.voices)) throw new Error('Réponse invalide lors du chargement des voix.');
-  const selectedId = voiceSelectionInitialized ? voiceSelect.value : '';
+  const selectedId = voiceSelectionInitialized
+    ? voiceSelect.value
+    : lastLocalVoiceId;
   voiceProfiles = result.voices;
   voiceSelectionInitialized = true;
   renderVoiceOptions(selectedId);
@@ -833,26 +943,35 @@ async function recordingToWav(blob) {
   const context = new AudioContext();
   try {
     const decoded = await context.decodeAudioData(await blob.arrayBuffer());
-    const samples = new Float32Array(decoded.length);
+    const sourceSamples = new Float32Array(decoded.length);
     for (let channel = 0; channel < decoded.numberOfChannels; channel++) {
       const channelData = decoded.getChannelData(channel);
-      for (let index = 0; index < decoded.length; index++) samples[index] += channelData[index] / decoded.numberOfChannels;
+      for (let index = 0; index < decoded.length; index++) sourceSamples[index] += channelData[index] / decoded.numberOfChannels;
     }
     let squaredTotal = 0;
     let peak = 0;
     let clippedSamples = 0;
-    for (const sample of samples) {
+    for (const sample of sourceSamples) {
       const amplitude = Math.abs(sample);
       squaredTotal += sample * sample;
       peak = Math.max(peak, amplitude);
       if (amplitude >= 0.995) clippedSamples++;
     }
-    const rms = Math.sqrt(squaredTotal / samples.length);
+    const rms = Math.sqrt(squaredTotal / sourceSamples.length);
     if (rms < 0.004 || peak < 0.02) {
       throw new Error('L’échantillon est presque silencieux. Vérifiez le microphone et parlez plus près.');
     }
-    if (clippedSamples / samples.length > 0.01) {
+    if (clippedSamples / sourceSamples.length > 0.01) {
       throw new Error('Le son est saturé. Baissez le volume du microphone et réenregistrez.');
+    }
+    const outputSampleRate = 24000;
+    const samples = new Float32Array(Math.round(decoded.duration * outputSampleRate));
+    for (let index = 0; index < samples.length; index++) {
+      const sourceIndex = index * decoded.sampleRate / outputSampleRate;
+      const lowerIndex = Math.floor(sourceIndex);
+      const upperIndex = Math.min(lowerIndex + 1, sourceSamples.length - 1);
+      const fraction = sourceIndex - lowerIndex;
+      samples[index] = sourceSamples[lowerIndex] * (1 - fraction) + sourceSamples[upperIndex] * fraction;
     }
     const buffer = new ArrayBuffer(44 + samples.length * 2);
     const view = new DataView(buffer);
@@ -866,8 +985,8 @@ async function recordingToWav(blob) {
     view.setUint32(16, 16, true);
     view.setUint16(20, 1, true);
     view.setUint16(22, 1, true);
-    view.setUint32(24, decoded.sampleRate, true);
-    view.setUint32(28, decoded.sampleRate * 2, true);
+    view.setUint32(24, outputSampleRate, true);
+    view.setUint32(28, outputSampleRate * 2, true);
     view.setUint16(32, 2, true);
     view.setUint16(34, 16, true);
     writeText(36, 'data');
@@ -945,7 +1064,7 @@ async function startVoiceRecording() {
     status.textContent = 'Enregistrement en cours…';
     voiceRecordingTimer = window.setTimeout(() => {
       if (voiceRecorder && voiceRecorder.state !== 'inactive') voiceRecorder.stop();
-    }, 15000);
+    }, 29000);
   } catch (error) {
     if (voiceStream) voiceStream.getTracks().forEach(track => track.stop());
     voiceStream = null;
@@ -988,8 +1107,9 @@ async function saveVoiceProfile() {
 }
 
 async function deleteSelectedVoice() {
-  const voice = voiceProfiles.find(item => item.id === voiceSelect.value);
-  if (!voice || !window.confirm('Supprimer la voix « ' + voice.name + ' » et son échantillon de cet ordinateur ?')) return;
+  const voice = selectedVoiceProfile();
+  if (!voice) return;
+  if (!window.confirm('Supprimer la voix « ' + voice.name + ' » et son échantillon de cet ordinateur ?')) return;
   try {
     const response = await fetch('/api/voices/' + encodeURIComponent(voice.id), { method: 'DELETE' });
     const result = await response.json();
@@ -1108,8 +1228,8 @@ async function readDocumentAloud() {
   speechRequest = controller;
   updateVoiceActions();
   const status = document.querySelector('#voicePlaybackStatus');
-  const voiceId = voiceSelect.value;
   const ttsModel = ttsModelSelect.value;
+  const voiceId = ttsModel === 'kokoro' ? kokoroVoiceSelect.value : voiceSelect.value;
   try {
     if (voiceId.startsWith(systemVoicePrefix)) {
       const voice = systemVoices.find(item => systemVoiceValue(item) === voiceId);
@@ -1129,7 +1249,14 @@ async function readDocumentAloud() {
 
     const chunks = splitSpeechText(text);
     const aborted = new Promise(resolve => controller.signal.addEventListener('abort', resolve, { once: true }));
-    const modelName = ttsModel === 'qwen' ? 'Qwen3-TTS' : 'Pocket TTS';
+    const modelNames = {
+      pocket: 'Pocket TTS',
+      qwen: 'Qwen3-TTS',
+      'chatterbox-turbo': 'Chatterbox Turbo',
+      'chatterbox-nano': 'Chatterbox Nano',
+      kokoro: 'Kokoro-82M',
+    };
+    const modelName = modelNames[ttsModel];
     status.textContent = 'Génération du passage 1 sur ' + chunks.length + '… Le premier lancement télécharge le modèle ' + modelName + '.';
     let currentBlob = await requestSpeechAudio(chunks[0], voiceId, ttsModel, controller.signal);
     for (let index = 0; index < chunks.length; index++) {
@@ -1200,12 +1327,21 @@ document.querySelector('#fileInput').addEventListener('change', event => {
 document.querySelector('#printButton').addEventListener('click', () => window.print());
 document.querySelector('#improveButton').addEventListener('click', () => improveText(false));
 document.querySelector('#improveSelectionButton').addEventListener('click', () => improveText(true));
+document.querySelector('#translateButton').addEventListener('click', () => translateText(false));
+document.querySelector('#translateSelectionButton').addEventListener('click', () => translateText(true));
 document.querySelector('#dictateButton').addEventListener('click', () => dictationActive ? stopDictation() : startDictation());
-voiceSelect.addEventListener('change', updateVoiceActions);
+voiceSelect.addEventListener('change', () => {
+  lastLocalVoiceId = voiceSelect.value;
+  updateVoiceActions();
+});
 ttsModelSelect.addEventListener('change', () => {
+  lastLocalVoiceId = voiceSelect.value;
   localStorage.setItem(ttsModelStorageKey, ttsModelSelect.value);
+  renderVoiceOptions(lastLocalVoiceId);
+  updateVoiceActions();
   getStatus();
 });
+kokoroVoiceSelect.addEventListener('change', updateVoiceActions);
 readAloudButton.addEventListener('click', readDocumentAloud);
 stopReadingButton.addEventListener('click', stopSpeech);
 stopReadingButton.addEventListener('click', () => {
@@ -1248,6 +1384,13 @@ if ('speechSynthesis' in window) {
 }
 const voicePanelToggle = document.querySelector('#voicePanelToggle');
 const assistantPanel = document.querySelector('#assistantPanel');
+const documentPanelToggle = document.querySelector('#documentPanelToggle');
+const documentPanel = document.querySelector('#documentPanel');
+documentPanelToggle.addEventListener('click', () => {
+  const isOpen = documentPanel.classList.toggle('is-open');
+  documentPanelToggle.setAttribute('aria-expanded', String(isOpen));
+  documentPanelToggle.textContent = isOpen ? 'Fermer les documents' : 'Documents';
+});
 voicePanelToggle.addEventListener('click', () => {
   const isOpen = assistantPanel.classList.toggle('is-open');
   voicePanelToggle.setAttribute('aria-expanded', String(isOpen));
@@ -1299,6 +1442,6 @@ document.addEventListener('keydown', event => {
 window.addEventListener('beforeunload', saveCurrentDocument);
 
 documents = readDocuments();
-createDocument();
+clearOpenDocumentView();
 getStatus();
 loadVoiceProfiles().catch(error => showToast(error.message, true));
