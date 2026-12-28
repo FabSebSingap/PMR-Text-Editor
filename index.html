@@ -33,13 +33,13 @@
     </header>
 
     <main class="workspace">
-      <aside class="sidebar" aria-label="Documents">
+      <aside class="sidebar" id="documentPanel" aria-label="Documents">
         <button class="new-document" id="newDocumentButton" type="button"><span aria-hidden="true">+</span> Nouveau document</button>
         <div class="sidebar-heading"><span>VOTRE ESPACE</span><span class="local-label">LOCAL</span></div>
         <div class="document-list" id="documentList" aria-live="polite"></div>
         <div class="sidebar-bottom">
           <button class="side-action" id="openButton" type="button"><span class="side-icon" aria-hidden="true">↗</span> Ouvrir un fichier</button>
-          <input id="fileInput" type="file" accept=".plumelocal,.txt,.md,.html,.htm,application/json,text/plain,text/markdown,text/html" hidden>
+          <input id="fileInput" type="file" accept=".plumelocal,.docx,.txt,.md,.html,.htm,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown,text/html" hidden>
           <div class="privacy-note"><span class="privacy-icon" aria-hidden="true">◉</span><span>Vos textes restent sur cet ordinateur.</span></div>
         </div>
       </aside>
@@ -101,10 +101,43 @@
             <select id="ttsModelSelect" class="field-select" aria-label="Modèle de synthèse vocale">
               <option value="pocket">Pocket TTS · conseillé pour le CPU</option>
               <option value="qwen">Qwen3-TTS · plus lent sur le CPU</option>
+              <option value="chatterbox-turbo">Chatterbox Turbo · anglais</option>
+              <option value="chatterbox-nano">Chatterbox Nano · anglais, léger</option>
+              <option value="kokoro">Kokoro-82M · voix prédéfinies multilingues</option>
             </select>
-            <label class="field-label" for="voiceSelect">Lire avec la voix de</label>
+            <label id="recordedVoiceLabel" class="field-label" for="voiceSelect">Lire avec la voix de</label>
             <select id="voiceSelect" class="field-select" aria-label="Voix de lecture">
               <option value="">Chargement des voix locales…</option>
+            </select>
+            <label id="kokoroVoiceLabel" class="field-label" for="kokoroVoiceSelect" hidden>Voix prédéfinie Kokoro</label>
+            <select id="kokoroVoiceSelect" class="field-select" aria-label="Voix prédéfinie Kokoro" hidden>
+              <optgroup label="Français">
+                <option value="ff_siwis">Siwis · féminin</option>
+              </optgroup>
+              <optgroup label="Anglais américain">
+                <option value="af_heart">Heart · féminin</option>
+                <option value="am_adam">Adam · masculin</option>
+              </optgroup>
+              <optgroup label="Anglais britannique">
+                <option value="bf_emma">Emma · féminin</option>
+                <option value="bm_george">George · masculin</option>
+              </optgroup>
+              <optgroup label="Espagnol">
+                <option value="ef_dora">Dora · féminin</option>
+                <option value="em_alex">Alex · masculin</option>
+              </optgroup>
+              <optgroup label="Hindi">
+                <option value="hf_alpha">Alpha · féminin</option>
+                <option value="hm_omega">Omega · masculin</option>
+              </optgroup>
+              <optgroup label="Italien">
+                <option value="if_sara">Sara · féminin</option>
+                <option value="im_nicola">Nicola · masculin</option>
+              </optgroup>
+              <optgroup label="Portugais brésilien">
+                <option value="pf_dora">Dora · féminin</option>
+                <option value="pm_alex">Alex · masculin</option>
+              </optgroup>
             </select>
             <div class="voice-reader-actions">
               <button id="readAloudButton" class="improve-button" type="button" disabled>Lire le document</button>
@@ -113,7 +146,7 @@
             <p id="voicePlaybackStatus" class="voice-playback-status" role="status">Choisissez une voix enregistrée ou une voix locale rapide.</p>
             <button id="manageVoicesButton" class="voice-manage-button" type="button">Enregistrer une voix…</button>
             <button id="deleteVoiceButton" class="voice-delete-button" type="button" disabled>Supprimer cette voix</button>
-            <p class="voice-privacy-note">Pocket TTS et Qwen3-TTS génèrent la lecture sur cet ordinateur. Le modèle choisi doit être téléchargé au premier usage; Pocket TTS demande aussi un accès Hugging Face. Le texte et les échantillons restent locaux. Enregistrez uniquement une personne qui a donné son accord explicite.</p>
+            <p class="voice-privacy-note">Pocket TTS, Qwen3-TTS, Chatterbox et Kokoro génèrent la lecture sur cet ordinateur. Kokoro utilise ses voix prédéfinies, pas les voix enregistrées. Chatterbox lit uniquement l’anglais et exige un échantillon de plus de 5 secondes. Enregistrez uniquement une personne adulte qui a donné son accord explicite.</p>
           </section>
           <label class="field-label" for="goalSelect">Je veux</label>
           <select id="goalSelect" class="field-select">
@@ -128,6 +161,29 @@
           <button id="improveButton" class="improve-button" type="button"><span aria-hidden="true">✳</span> Améliorer le document</button>
           <button id="improveSelectionButton" class="selection-button" type="button">Améliorer la sélection</button>
           <div class="assistant-rule"></div>
+          <label class="field-label" for="translationLanguageSelect">Traduire vers</label>
+          <select id="translationLanguageSelect" class="field-select" aria-label="Langue cible de la traduction">
+            <option value="fr">Français</option>
+            <option value="en">Anglais</option>
+            <option value="es">Espagnol</option>
+            <option value="de">Allemand</option>
+            <option value="it">Italien</option>
+            <option value="pt">Portugais</option>
+            <option value="nl">Néerlandais</option>
+            <option value="ar">Arabe</option>
+            <option value="zh-Hans">Chinois simplifié</option>
+            <option value="zh-Hant">Chinois traditionnel</option>
+            <option value="ja">Japonais</option>
+            <option value="ko">Coréen</option>
+            <option value="ru">Russe</option>
+            <option value="uk">Ukrainien</option>
+            <option value="hi">Hindi</option>
+            <option value="tr">Turc</option>
+          </select>
+          <p class="translation-note">La langue source est détectée automatiquement.</p>
+          <button id="translateButton" class="improve-button translation-button" type="button">Traduire le document</button>
+          <button id="translateSelectionButton" class="selection-button" type="button">Traduire la sélection</button>
+          <div class="assistant-rule"></div>
           <div class="model-info"><span class="model-indicator" id="modelIndicator"></span><div><strong id="modelName">Qwen 3 · 4B</strong><span id="modelDetail">Modèle local Ollama</span></div><span class="model-lock" title="Traitement local uniquement" aria-label="Traitement local uniquement">●</span></div>
           <p class="assistant-footnote">Le texte n’est envoyé qu’au modèle local installé sur votre ordinateur.</p>
         </div>
@@ -135,6 +191,7 @@
       </aside>
     </main>
   </div>
+  <button id="documentPanelToggle" class="document-panel-toggle" type="button" aria-controls="documentPanel" aria-expanded="false">Documents</button>
   <button id="voicePanelToggle" class="voice-panel-toggle" type="button" aria-controls="assistantPanel" aria-expanded="false">Voix et atelier</button>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <dialog id="quitDialog" class="quit-dialog" aria-labelledby="quitDialogTitle">
@@ -148,7 +205,7 @@
   </dialog>
   <dialog id="voiceDialog" class="voice-dialog" aria-labelledby="voiceDialogTitle">
     <h2 id="voiceDialogTitle">Enregistrer une voix</h2>
-    <p>Pocket TTS utilise directement l’échantillon audio. Qwen3-TTS utilise aussi sa transcription exacte : si vous voulez pouvoir choisir Qwen, lisez ce texte mot pour mot. Enregistrez 5 à 15 secondes dans une pièce calme, puis écoutez l’aperçu avant d’ajouter la voix.</p>
+    <p>Pocket TTS et Chatterbox utilisent directement l’échantillon audio. Chatterbox lit uniquement l’anglais et nécessite un échantillon de plus de 5 secondes. Qwen3-TTS utilise aussi la transcription exacte : si vous voulez pouvoir choisir Qwen, lisez ce texte mot pour mot. Enregistrez une parole claire dans une pièce calme.</p>
     <label class="field-label" for="voiceName">Nom de cette voix</label>
     <input id="voiceName" class="voice-text-input" type="text" maxlength="50" autocomplete="off" placeholder="Ex. : Ma voix">
     <div class="voice-transcript-heading">
